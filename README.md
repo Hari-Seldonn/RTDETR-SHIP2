@@ -1,111 +1,129 @@
-## TODO
-<details>
-<summary> see details </summary>
+# RT-DETR-CMAFF Global Input Entropy Ship
 
-- [x] Training
-- [x] Evaluation
-- [x] Export onnx
-- [x] Upload source code
-- [x] Upload weight convert from paddle, see [*links*](https://github.com/lyuwenyu/RT-DETR/issues/42)
-- [x] Align training details with the [*paddle version*](../rtdetr_paddle/)
-- [x] Tuning rtdetr based on [*pretrained weights*](https://github.com/lyuwenyu/RT-DETR/issues/42)
+这是与原 `RTDETRCMAFFShip` 完全隔离的新实验变体。原 CMAFF、原通道级 entropy 模块、原训练入口和原配置文件均未修改。
 
-</details>
+## 与原通道级 entropy 版本的差异
 
+1. entropy 不在 P3/P4/P5 特征图上计算，而是在模型收到 RGB/IR 输入后、共享 ResNet18 和模型内 multi-scale resize 之前计算。
+2. RGB 先按照 `Y=0.299R+0.587G+0.114B` 转换为单通道亮度，再与单通道 IR 比较。
+3. 每个样本将亮度图和 IR 图的全部 `H*W` 数值分别展开，只产生 `H_R/H_T: [B]`。
+4. 最终权重为 `W_R/W_T: [B,1,1,1]`。同一样本的所有通道以及 P3/P4/P5 三个尺度共享同一对输入图像可靠性权重。
+5. 权重分别作用于进入CMAFF之前的P3/P4/P5原始双模态特征；DEM和CSM随后在加权特征上执行，其可学习层、注意力公式和三个融合位置不变。
 
-## Model Zoo
+当前融合顺序为：
 
-| Model | Dataset | Input Size | AP<sup>val</sup> | AP<sub>50</sub><sup>val</sup> | #Params(M) | FPS |  checkpoint |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-rtdetr_r18vd | COCO | 640 | 46.4 | 63.7 | 20 | 217 | [url<sup>*</sup>](https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r18vd_dec3_6x_coco_from_paddle.pth)
-rtdetr_r34vd | COCO | 640 | 48.9 | 66.8 | 31 | 161 | [url<sup>*</sup>](https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r34vd_dec4_6x_coco_from_paddle.pth)
-rtdetr_r50vd_m | COCO | 640 | 51.3 | 69.5 | 36 | 145 | [url<sup>*</sup>](https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r50vd_m_6x_coco_from_paddle.pth)
-rtdetr_r50vd | COCO | 640 | 53.1 | 71.2| 42 | 108 | [url<sup>*</sup>](https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r50vd_6x_coco_from_paddle.pth)
-rtdetr_r101vd | COCO | 640 | 54.3 | 72.8 | 76 | 74 | [url<sup>*</sup>](https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r101vd_6x_coco_from_paddle.pth)
-rtdetr_18vd | COCO+Objects365 | 640 | 49.0 | 66.5 | 20 | 217 | [url<sup>*</sup>](https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r18vd_5x_coco_objects365_from_paddle.pth)
-rtdetr_r50vd | COCO+Objects365 | 640 | 55.2 | 73.4 | 42 | 108 | [url<sup>*</sup>](https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r50vd_2x_coco_objects365_from_paddle.pth)
-rtdetr_r101vd | COCO+Objects365 | 640 | 56.2 | 74.5 | 76 | 74 | [url<sup>*</sup>](https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r101vd_2x_coco_objects365_from_paddle.pth)
-rtdetr_regnet | COCO | 640 | 51.6 | 69.6 | 38 | 67 | [url<sup>*</sup>](https://drive.google.com/file/d/1K2EXJgnaEUJcZCLULHrZ492EF4PdgVp9/view?usp=sharing)
-rtdetr_dla34 | COCO | 640 | 49.6 | 67.4  | 34 | 83 | [url<sup>*</sup>](https://drive.google.com/file/d/1_rVpl-jIelwy2LDT3E4vdM4KCLBcOtzZ/view?usp=sharing)
+```text
+F_R_weighted = 2 * W_R * F_R
+F_T_weighted = 2 * W_T * F_T
+F_fuse = CMAFF(F_R_weighted, F_T_weighted)
+       = DEM(F_R_weighted, F_T_weighted)
+       + CSM(F_R_weighted, F_T_weighted)
+```
 
-Notes
-- `COCO + Objects365` in the table means finetuned model on `COCO` using pretrained weights trained on `Objects365`.
-- `url`<sup>`*`</sup> is the url of pretrained weights convert from paddle model for save energy. *It may have slight differences between this table and paper*
-<!-- - `FPS` is evaluated on a single T4 GPU with $batch\\_size = 1$ and $tensorrt\\_fp16$ mode -->
+不再对CMAFF处理完成后的refined feature进行熵权重加权。当`W_R=W_T=0.5`时，进入CMAFF的两路特征与原始特征严格相同。
 
-## Quick start
+## 模态独立熵基线校准
 
-<details>
-<summary>Install</summary>
+RGB亮度熵和IR熵分别相对正常训练集基线进行标准化：
+
+```text
+z_R = (H_R - median_R) / (IQR_R + eps)
+z_T = (H_T - median_T) / (IQR_T + eps)
+score_R = z_R
+score_T = z_T
+[W_R, W_T] = softmax([score_R, score_T] / temperature)
+```
+
+当前训练集统计量为：
+
+```text
+median_R = 0.4663880616, IQR_R = 0.2988914773
+median_T = 0.7912458181, IQR_T = 0.5481389984
+```
+
+有符号标准化熵越高，模态权重越大；`temperature` 越小，权重差异越明显。当两种模态都位于各自训练集熵中位数时，`W_R=W_T=0.5`，融合严格退化为两路 refined feature 相加。模块没有全零硬门控；全零模态仍通过上述偏差与softmax产生软权重。
+
+训练集统计脚本：
 
 ```bash
-pip install -r requirements.txt
+python tools/collect_global_input_entropy_stats_ship.py \
+  -c configs/rtdetr/rtdetr_r18vd_rgbir_cmaff_global_input_entropy_ship.yml \
+  --device cuda:0 \
+  --passes 1
 ```
 
-</details>
+## 训练
 
+训练阶段启用互斥模态缺失增强。每个 epoch 根据训练集 image ID 和固定种子
+重新生成不重叠的样本集合：10% 样本将整幅可见光张量置零，10% 样本将整幅
+红外张量置零，其余 80% 保持双模态完整。置零发生在数据增强之后、模型输入
+熵计算之前，所以缺失模态的输入熵严格为 0。该策略不修改标签，不影响验证集，
+也不改变 CMAFF；加权后的两路特征仍完整执行原始 `DEM + CSM`。
+当前 5,940 个训练样本对应每轮 594 个可见光缺失、594 个红外缺失和
+4,752 个完整双模态样本；各集合随 epoch 确定性重排，断点续训可以复现。
 
-<details>
-<summary>Data</summary>
+对应配置：
 
-- Download and extract COCO 2017 train and val images.
-```
-path/to/coco/
-  annotations/  # annotation json files
-  train2017/    # train images
-  val2017/      # val images
-```
-- Modify config [`img_folder`, `ann_file`](configs/dataset/coco_detection.yml)
-</details>
-
-
-
-<details>
-<summary>Training & Evaluation</summary>
-
-- Training on a Single GPU:
-
-```shell
-# training on single-gpu
-export CUDA_VISIBLE_DEVICES=0
-python tools/train.py -c configs/rtdetr/rtdetr_r50vd_6x_coco.yml
+```yaml
+train_modal_dropout:
+  enabled: True
+  visible_missing_ratio: 0.10
+  infrared_missing_ratio: 0.10
+  seed: 2026
 ```
 
-- Training on Multiple GPUs:
-
-```shell
-# train on multi-gpu
-export CUDA_VISIBLE_DEVICES=0,1,2,3
-torchrun --nproc_per_node=4 tools/train.py -c configs/rtdetr/rtdetr_r50vd_6x_coco.yml
+```bash
+python tools/train_cmaff_global_input_entropy_ship.py --amp
 ```
 
-- Evaluation on Multiple GPUs:
+多卡：
 
-```shell
-# val on multi-gpu
-export CUDA_VISIBLE_DEVICES=0,1,2,3
-torchrun --nproc_per_node=4 tools/train.py -c configs/rtdetr/rtdetr_r50vd_6x_coco.yml -r path/to/checkpoint --test-only
+```bash
+torchrun --standalone --nproc_per_node=8 \
+  tools/train_cmaff_global_input_entropy_ship.py --amp
 ```
 
-</details>
+## 评估
 
-
-
-<details>
-<summary>Export</summary>
-
-```shell
-python tools/export_onnx.py -c configs/rtdetr/rtdetr_r18vd_6x_coco.yml -r path/to/checkpoint --check
+```bash
+python tools/train_cmaff_global_input_entropy_ship.py \
+  -r output/rtdetr_r18vd_rgbir_cmaff_global_input_entropy_ship/checkpoint.pth \
+  --test-only
 ```
-</details>
 
+IR 全缺失：
 
+```bash
+python tools/train_cmaff_global_input_entropy_ship.py \
+  -r output/rtdetr_r18vd_rgbir_cmaff_global_input_entropy_ship/checkpoint.pth \
+  --test-only \
+  --eval-missing-modality infrared \
+  --eval-missing-ratio 1.0 \
+  --eval-missing-seed 2026
+```
 
+设置 `entropy_debug: True` 后，当前 batch 的输入 entropy 和权重保存在：
 
-<details open>
-<summary>Train custom data</summary>
+```python
+model.last_input_entropy_debug
+```
 
-1. set `remap_mscoco_category: False`. This variable only works for ms-coco dataset. If you want to use `remap_mscoco_category` logic on your dataset, please modify variable [`mscoco_category2name`](https://github.com/lyuwenyu/RT-DETR/blob/main/rtdetr_pytorch/src/data/coco/coco_dataset.py#L154) based on your dataset.
+## 固定模态缺失的多 seed 汇总
 
-2. add `-t path/to/checkpoint` (optinal) to tuning rtdetr based on pretrained checkpoint. see [training script details](./tools/README.md).
-</details>
+更新后的汇总脚本会读取 YAML 中的 `model`，为本变体自动选择 `tools/train_cmaff_global_input_entropy_ship.py`：
+
+```bash
+python tools/eval_fixed_modality_seeds_ship.py \
+  -c configs/rtdetr/rtdetr_r18vd_rgbir_cmaff_global_input_entropy_ship.yml \
+  -r output/rtdetr_r18vd_rgbir_cmaff_global_input_entropy_ship/checkpoint0299.pth \
+  --nproc-per-node 8 \
+  --results-dir evaluation_results/fixed_missing_global_input_entropy \
+  --resume-existing \
+  --quiet
+```
+
+如需手动指定入口，可以增加：
+
+```bash
+--entrypoint tools/train_cmaff_global_input_entropy_ship.py
+```
