@@ -1,0 +1,59 @@
+__include__: [
+  '../dataset/yolo_multimodal_ship.yml',
+  '../runtime.yml',
+  './include/optimizer.yml',
+  './include/rtdetr_r18vd_rgbir_cmaff_global_input_entropy_ship.yml',
+]
+
+output_dir: ./output/rtdetr_r18vd_rgbir_cmaff_global_input_entropy_ship
+
+checkpoint_save_last_fraction: 1
+find_unused_parameters: False
+
+# Training-only, mutually exclusive modality dropout.  The split is redrawn
+# deterministically from image IDs every epoch before input entropy is computed.
+train_modal_dropout:
+  enabled: True
+  visible_missing_ratio: 0.10
+  infrared_missing_ratio: 0.10
+  seed: 2026
+
+eval_modal_dropout:
+  enabled: False
+  modality: infrared
+  ratio: 0.0
+  seed: null
+
+# Print per-sample H_RGB/H_IR/W_RGB/W_IR only during requested test-only runs.
+# Full-modality-missing tests enable this automatically; training does not.
+eval_entropy_weights: False
+
+optimizer:
+  type: AdamW
+  params:
+    -
+      params: '^(?=.*backbone\.shared_backbone)(?=.*norm).*$'
+      lr: 0.00001
+      weight_decay: 0.0
+    -
+      params: '^(?=.*backbone\.shared_backbone)(?!.*norm).*$'
+      lr: 0.00001
+    -
+      params: '^(?=.*(?:encoder|decoder|fusion))(?=.*(?:norm|bias)).*$'
+      weight_decay: 0.0
+  lr: 0.0001
+  betas: [0.9, 0.999]
+  weight_decay: 0.0001
+
+epoches: 300
+
+train_dataloader:
+  batch_size: 4
+
+val_dataloader:
+  batch_size: 8
+
+
+# 中文注释：仅控制 test-only 时是否逐样本打印 H_RGB/H_IR/W_RGB/W_IR。
+# 完整模态缺失的全局熵入口会由命令行自动开启；训练阶段不会打印。
+eval_entropy_weights: False

@@ -1,0 +1,18 @@
+train: /cluster/home/shu_gczx_st2/workspace/xwh_objdet/dataset/dataset/ship_data_yolo/visible/images/train
+val: /cluster/home/shu_gczx_st2/workspace/xwh_objdet/dataset/dataset/ship_data_yolo/visible/images/val
+
+rgb_ir_fusion: true
+rgb_ir_visible_dirname: visible
+rgb_ir_infrared_dirname: infrared
+rgb_ir_visible_prefix: vis_
+rgb_ir_infrared_prefix: inf_
+
+nc: 7
+names:
+  0: Passenger
+  1: Fishing
+  2: Cargo
+  3: Buoy
+  4: Tug
+  5: haijing
+  6: SAR

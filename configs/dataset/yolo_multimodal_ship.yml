@@ -1,0 +1,52 @@
+task: detection
+
+num_classes: 7
+remap_mscoco_category: False
+
+train_dataloader:
+  type: DataLoader
+  dataset:
+    type: YoloMultimodalDatasetShip
+    data_yaml: ./configs/dataset/ship_data_rgbir_ship.yaml
+    split: train
+    return_masks: False
+    strict_pairs: True
+    transforms:
+      type: Compose
+      ops:
+        - {type: RandomZoomOut, fill: 0}
+        - {type: RandomIoUCrop, p: 0.8}
+        - {type: SanitizeBoundingBox, min_size: 1}
+        - {type: RandomHorizontalFlip}
+        - {type: Resize, size: [640, 640]}
+        - {type: ToImageTensor}
+        - {type: ConvertDtype}
+        - {type: SanitizeBoundingBox, min_size: 1}
+        - {type: ConvertBox, out_fmt: cxcywh, normalize: True}
+  shuffle: True
+  batch_size: 4
+  # This value is per DDP rank. Start with 0 to avoid exhausting file
+  # descriptors/shared memory when 8 ranks load paired images concurrently.
+  num_workers: 0
+  drop_last: True
+  collate_fn: paired_collate_fn_ship
+
+val_dataloader:
+  type: DataLoader
+  dataset:
+    type: YoloMultimodalDatasetShip
+    data_yaml: ./configs/dataset/ship_data_rgbir_ship.yaml
+    split: val
+    return_masks: False
+    strict_pairs: True
+    transforms:
+      type: Compose
+      ops:
+        - {type: Resize, size: [640, 640]}
+        - {type: ToImageTensor}
+        - {type: ConvertDtype}
+  shuffle: False
+  batch_size: 8
+  num_workers: 0
+  drop_last: False
+  collate_fn: paired_collate_fn_ship

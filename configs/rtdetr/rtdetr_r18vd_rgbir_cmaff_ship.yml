@@ -1,0 +1,37 @@
+__include__: [
+  '../dataset/yolo_multimodal_ship.yml',
+  '../runtime.yml',
+  './include/optimizer.yml',
+  './include/rtdetr_r18vd_rgbir_cmaff_ship.yml',
+]
+
+output_dir: ./output/rtdetr_r18vd_rgbir_cmaff_ship
+
+# Evaluate every epoch, but write model checkpoints only during the final third.
+checkpoint_save_last_fraction: 0.3333333333333333
+
+find_unused_parameters: False
+
+# Evaluation-only modality dropout remains available in the CMAFF variant.
+eval_modal_dropout:
+  enabled: False
+  modality: infrared
+  ratio: 0.0
+  seed: null
+
+optimizer:
+  type: AdamW
+  params:
+    -
+      params: '^(?=.*backbone\.shared_backbone)(?=.*norm).*$'
+      lr: 0.00001
+      weight_decay: 0.0
+    -
+      params: '^(?=.*backbone\.shared_backbone)(?!.*norm).*$'
+      lr: 0.00001
+    -
+      params: '^(?=.*(?:encoder|decoder|fusion))(?=.*(?:norm|bias)).*$'
+      weight_decay: 0.0
+  lr: 0.0001
+  betas: [0.9, 0.999]
+  weight_decay: 0.0001
