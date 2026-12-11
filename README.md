@@ -1,4 +1,5 @@
 # RT-DETR-CMAFF Global Input Entropy Ship
+面向海面监测中光照变化、低对比度及单一模态信息不足等场景，构建 RGB–IR 双模态船舶检测模型。项目基于 RT-DETR，利用配对的可见光与红外图像完成目标定位和类别识别，覆盖客船、渔船、货船、浮标、拖船等 7 类目标
 
 这是与原 `RTDETRCMAFFShip` 完全隔离的新实验变体。原 CMAFF、原通道级 entropy 模块、原训练入口和原配置文件均未修改。
 
